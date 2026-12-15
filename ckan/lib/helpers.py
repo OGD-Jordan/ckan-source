@@ -10,6 +10,7 @@ from __future__ import annotations
 import email.utils
 import datetime
 import logging
+import html
 import re
 import os
 import pytz
@@ -1350,18 +1351,16 @@ def markdown_extract(text: str,
     will not be truncated.'''
     if not text:
         return ''
-    plain = RE_MD_HTML_TAGS.sub('', markdown(text))
-    if not extract_length or len(plain) < extract_length:
-        return literal(plain)
-    return literal(
-        str(
-            shorten(
-                plain,
-                width=extract_length,
-                placeholder='...'
-            )
-        )
-    )
+    # Strip every tag with a real HTML parser (a regex such as <[^><]*> can
+    # be fooled by nested tags inside attributes, F-06), turn the remaining
+    # entities back into plain text, then escape the result so that nothing
+    # in it can be interpreted as markup.
+    stripped = bleach_clean(markdown(text), tags=[], attributes={},
+                            strip=True, strip_comments=True)
+    plain = html.unescape(stripped)
+    if extract_length and len(plain) >= extract_length:
+        plain = str(shorten(plain, width=extract_length, placeholder='...'))
+    return escape(plain)
 
 
 @core_helper
