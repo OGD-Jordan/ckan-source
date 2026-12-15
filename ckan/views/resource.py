@@ -619,9 +619,22 @@ def view(package_type: str,
 
     view = None
     if request.args.get(u'resource_view', u''):
+        # An ad-hoc view definition passed in the query string is only used
+        # to preview unsaved views while editing them, so it is restricted to
+        # users who could create a view on this resource. Anyone else could
+        # otherwise inject arbitrary view config (e.g. a javascript: page_url)
+        # through a crafted link (F-02 / CVE-2026-115579).
+        try:
+            check_access(u'resource_view_create', context,
+                         {u'resource_id': resource_id})
+        except NotAuthorized:
+            return base.abort(403, _(u'Unauthorized to preview this view'))
         try:
             view = json.loads(request.args.get(u'resource_view', u''))
         except ValueError:
+            return base.abort(409, _(u'Bad resource view data'))
+        if not isinstance(view, dict) or not \
+                lib_datapreview.get_view_plugin(view.get(u'view_type')):
             return base.abort(409, _(u'Bad resource view data'))
     elif view_id:
         try:

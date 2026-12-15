@@ -1,3 +1,8 @@
-<iframe title="Webpage view" src="{{ resource_view.get('page_url') or resource.get('url') }}" frameborder="0" width="100%" style="height:100vh" data-module="data-viewer">
+{% set page_url = h.webpage_view_safe_url(resource_view.get('page_url')) or h.webpage_view_safe_url(resource.get('url')) %}
+{% if page_url %}
+<iframe title="Webpage view" src="{{ page_url }}" frameborder="0" width="100%" style="height:100vh" data-module="data-viewer">
   <p>{{ _('Your browser does not support iframes.') }}</p>
 </iframe>
+{% else %}
+<p class="text-muted">{{ _('This web page cannot be displayed.') }}</p>
+{% endif %}
