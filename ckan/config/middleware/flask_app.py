@@ -429,8 +429,13 @@ def ckan_before_request() -> Optional[Response]:
     # Skip CSRF protection for this request only if the user was really
     # authenticated via an API token in the Authorization header. Never use
     # csrf.exempt() here: it is process-wide and permanent (F-11).
+    # Anonymous API requests carry no credentials a forged request could
+    # abuse, so they are not CSRF-checked either (keeps the public Action API
+    # usable by external clients). Cookie-authenticated API calls are still
+    # checked; the core JS client sends the X-CSRFToken header.
     g.csrf_exempt_request = bool(
-        g.get("login_via_auth_header") and current_user.is_authenticated)
+        (g.get("login_via_auth_header") and current_user.is_authenticated)
+        or (request.blueprint == "api" and not current_user.is_authenticated))
 
     # Set the csrf_field_name so we can use it in our templates
     g.csrf_field_name = config.get("WTF_CSRF_FIELD_NAME")
