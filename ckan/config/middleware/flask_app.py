@@ -35,6 +35,7 @@ from ckan.common import CKANConfig, asbool, session, current_user
 
 import ckan.model as model
 from ckan.lib import base
+from ckan.lib import error_alerts
 from ckan.lib import helpers as h
 from ckan.lib import jinja_extensions
 from ckan.lib import uploader
@@ -648,10 +649,14 @@ def _register_error_handler(app: CKANApp):
                 u'name': e.name,
                 u'show_login_redirect_link': show_login_redirect_link
             }
+            if e.code == 500:
+                error_alerts.report_exception(
+                    getattr(e, 'original_exception', None) or e)
             return base.render(
                 u'error_document_template.html', extra_vars), e.code
 
         log.error(e, exc_info=sys.exc_info)  # type: ignore
+        error_alerts.report_exception(e)
         extra_vars = {u'code': [500], u'content': u'Internal server error'}
         return base.render(u'error_document_template.html', extra_vars), 500
 

@@ -729,6 +729,28 @@ groups:
 
           .. warning:: This feature will be deprecated in future versions.
 
+      - key: ckan.error_alerts.email_to
+        type: list
+        default: ''
+        example: ops@example.com dev@example.com
+        description: |
+          Email addresses that receive an alert for every unhandled exception
+          that returns HTTP 500 (sent in the background via the smtp.*
+          settings, throttled, without cookies or credentials).
+
+      - key: ckan.error_alerts.throttle_seconds
+        type: int
+        default: 900
+        description: |
+          Minimum seconds between alerts for the same error (exception type
+          and code location), per worker process.
+
+      - key: ckan.error_alerts.max_per_hour
+        type: int
+        default: 30
+        description: |
+          Maximum error alert emails per hour, per worker process.
+
       - key: ckan.csrf_protection.enforce_extension_blueprints
         type: list
         default: ''
