@@ -382,7 +382,9 @@ def check_access(action: str,
     if not context.get('ignore_auth'):
         if not context.get('__auth_user_obj_checked'):
             if context["user"] and not context["auth_user_obj"]:
-                context['auth_user_obj'] = model.User.get(context['user'])
+                # the logged-in user is already loaded (current_user): only
+                # other users are read from the database
+                context['auth_user_obj'] = authz._get_user(context['user'])
             context['__auth_user_obj_checked'] = True
     try:
         logic_authorization = authz.is_authorized(action, context, data_dict)

@@ -35,6 +35,7 @@ import ckan.lib.datapreview as datapreview
 import ckan.authz as authz
 
 from ckan.common import _
+from flask import g, has_request_context
 from ckan.types import ActionResult, Context, DataDict, Query, Schema
 
 log = logging.getLogger('ckan.logic')
@@ -2029,6 +2030,12 @@ def package_search(context: Context, data_dict: DataDict) -> ActionResult.Packag
                 package.update(extras)
                 results.append(package)
         else:
+            if context.get('for_view') and has_request_context():
+                # lets IPackageController plugins load data for all listed
+                # datasets with one query instead of one per dataset
+                g.ogd_view_package_ids = [
+                    p.get('id') for p in query.results
+                    if isinstance(p, dict) and p.get('id')]
             for package in query.results:
                 # get the package object
                 package_dict = package.get(data_source)
