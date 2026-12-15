@@ -296,7 +296,7 @@ def _get_fields(connection: Any, resource_id: str):
     '''
     fields: list[dict[str, Any]] = []
     all_fields = connection.execute(
-        u'SELECT * FROM "{0}" LIMIT 1'.format(resource_id)
+        u'SELECT * FROM {0} LIMIT 1'.format(identifier(resource_id))
     )
     for field in all_fields.cursor.description:
         if not field[0].startswith('_'):
@@ -682,10 +682,10 @@ def _build_fts_indexes(
 
     # create full-text search indexes
     def to_tsvector(x: str):
-        return u"to_tsvector('{0}', {1})".format(fts_lang, x)
+        return u"to_tsvector({0}, {1})".format(literal_string(fts_lang), x)
 
     def cast_as_text(x: str):
-        return u'cast("{0}" AS text)'.format(x)
+        return u'cast({0} AS text)'.format(identifier(x))
 
     full_text_field = {'type': 'tsvector', 'id': '_full_text'}
     for field in [full_text_field] + fields:
@@ -696,11 +696,11 @@ def _build_fts_indexes(
         if field['type'] not in ['text', 'tsvector']:
             field_str = cast_as_text(field_str)
         else:
-            field_str = u'"{0}"'.format(field_str)
+            field_str = identifier(field_str)
         if field['type'] != 'tsvector':
             field_str = to_tsvector(field_str)
         fts_indexes.append(sql_index_str_method.format(
-            res_id=resource_id,
+            res_id=identifier(resource_id),
             unique='',
             name=_generate_index_name(resource_id, field_str),
             method=_get_fts_index_method(), fields=field_str))
@@ -889,7 +889,7 @@ def create_indexes(context: Context, data_dict: dict[str, Any]):
     # it's just a unique key
     primary_key: Any = datastore_helpers.get_list(data_dict.get('primary_key'))
 
-    sql_index_tmpl = u'CREATE {unique} INDEX "{name}" ON "{res_id}"'
+    sql_index_tmpl = u'CREATE {unique} INDEX "{name}" ON {res_id}'
     sql_index_string_method = sql_index_tmpl + u' USING {method}({fields})'
     sql_index_string = sql_index_tmpl + u' ({fields})'
     sql_index_strings: list[str] = []
@@ -928,12 +928,12 @@ def create_indexes(context: Context, data_dict: dict[str, Any]):
                             index)]
                 })
         fields_string = u', '.join(
-            ['(("{0}").json::text)'.format(field)
+            ['(({0}).json::text)'.format(identifier(field))
                 if field in json_fields else
-                '"%s"' % field
+                identifier(field)
                 for field in index_fields])
         sql_index_strings.append(sql_index_string.format(
-            res_id=data_dict['resource_id'],
+            res_id=identifier(data_dict['resource_id']),
             unique='unique' if index == primary_key else '',
             name=_generate_index_name(data_dict['resource_id'], fields_string),
             fields=fields_string))
@@ -946,6 +946,29 @@ def create_indexes(context: Context, data_dict: dict[str, Any]):
                      if sql_index_string.find(c) != -1]
         if not has_index:
             connection.execute(sql_index_string)
+
+
+def _check_record_field_ids(context: Context,
+                            record_fields: list[dict[str, Any]]):
+    '''Validate column names taken from the keys of the first record.
+
+    These keys are not covered by the action schema, so they must pass the
+    same checks as explicitly supplied fields before reaching any SQL.
+    '''
+    errors: list[str] = []
+    for field in record_fields:
+        field_id = field['id']
+        if not isinstance(field_id, str) or \
+                not datastore_helpers.is_valid_field_name(field_id):
+            errors.append(
+                u'"{0}" is not a valid field name'.format(field_id))
+        elif len(field_id) > 63:
+            errors.append(
+                u'Column heading "{0}" exceeds limit of 63 '
+                u'characters.'.format(field_id))
+    if errors:
+        raise ValidationError({'records': errors})
+    check_fields(context, record_fields)
 
 
 def create_table(context: Context, data_dict: dict[str, Any]):
@@ -1019,6 +1042,7 @@ def create_table(context: Context, data_dict: dict[str, Any]):
                     'id': field_id,
                     'type': _guess_type(records[0][field_id])
                 })
+        _check_record_field_ids(context, extra_fields)
 
     fields = datastore_fields + supplied_fields + extra_fields
     sql_fields = u", ".join([u'{0} {1}'.format(
@@ -1101,12 +1125,15 @@ def alter_table(context: Context, data_dict: dict[str, Any]):
                 'records': ['The first row is not a json object']
             })
         supplied_field_ids = cast(Dict[str, Any], records[0]).keys()
+        record_fields: list[dict[str, Any]] = []
         for field_id in supplied_field_ids:
             if field_id not in field_ids:
-                new_fields.append({
+                record_fields.append({
                     'id': field_id,
                     'type': _guess_type(records[0][field_id])
                 })
+        _check_record_field_ids(context, record_fields)
+        new_fields.extend(record_fields)
 
     alter_sql = []
     for f in new_fields:
