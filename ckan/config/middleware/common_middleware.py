@@ -5,7 +5,7 @@ import hashlib
 from typing import Any
 
 import six
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import sqlalchemy as sa
 
@@ -31,6 +31,10 @@ class RootPathMiddleware(object):
         return self.app(environ, start_response)
 
 from datetime import datetime
+import re
+_TRACKING_PATH = re.compile(r'^(?:/[a-z]{2}(?:[_-][A-Za-z]{2,4})?)?/_tracking/?$')
+
+
 class TrackingMiddleware(object):
 
     def __init__(self, app: CKANApp, config: CKANConfig):
@@ -44,21 +48,27 @@ class TrackingMiddleware(object):
     def __call__(self, environ: Any, start_response: Any) -> Any:
         path = environ['PATH_INFO']
         method = environ.get('REQUEST_METHOD')
-        if path == '/_tracking' and method == 'POST':
+        # Pages post to <site root>_tracking, and the site root may carry the
+        # language (/en/_tracking, /ar/_tracking): accept those too.
+        if method == 'POST' and _TRACKING_PATH.match(path or ''):
             # do the tracking
             # get the post data
-            payload = six.ensure_str(environ['wsgi.input'].read())
-            parts = payload.split('&')
-            data = {}
-            for part in parts:
-                k, v = part.split('=')
-                data[k] = unquote(v)
+            try:
+                length = int(environ.get('CONTENT_LENGTH') or 0)
+            except ValueError:
+                length = 0
+            payload = six.ensure_str(
+                environ['wsgi.input'].read(min(length, 4096)) if length else b'',
+                errors='replace')
+            data = {k: v[0] for k, v in parse_qs(payload).items()}
             start_response('200 OK', [('Content-Type', 'text/html')])
+            if data.get('type') not in ('page', 'resource') or not data.get('url'):
+                return []
             # we want a unique anonomized key for each user so that we do
             # not count multiple clicks from the same user.
             key = ''.join([
-                environ['HTTP_USER_AGENT'],
-                environ['REMOTE_ADDR'],
+                environ.get('HTTP_USER_AGENT', ''),
+                environ.get('REMOTE_ADDR', ''),
                 environ.get('HTTP_ACCEPT_LANGUAGE', ''),
                 environ.get('HTTP_ACCEPT_ENCODING', ''),
             ])
@@ -67,7 +77,7 @@ class TrackingMiddleware(object):
             sql = '''INSERT INTO tracking_raw
                      (user_key, url, tracking_type, access_timestamp)
                      VALUES (%s, %s, %s, %s)'''
-            self.engine.execute(sql, key, data.get('url'), data.get('type'), datetime.now())
+            self.engine.execute(sql, key, data['url'][:2000], data['type'], datetime.now())
             return []
         return self.app(environ, start_response)
 
