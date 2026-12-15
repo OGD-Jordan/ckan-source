@@ -18,7 +18,8 @@ import ckan.model as model
 
 from ckan.common import config
 from ckan.lib.search.common import (
-    make_connection, SearchError, SearchQueryError
+    make_connection, SearchError, SearchQueryError,
+    redact_solr_credentials, solr_error_message
 )
 from ckan.types import Context
 
@@ -354,9 +355,11 @@ class PackageSearchQuery(SearchQuery):
         try:
             solr_response = conn.search(**query)
         except pysolr.SolrError as e:
-            raise SearchError(
-                'SOLR returned an error running query: %r Error: %r' %
-                (query, e))
+            # details (internal query, Solr URL) go to the log only (F-10)
+            log.error('SOLR returned an error running query: %s Error: %s',
+                      redact_solr_credentials(repr(query)),
+                      redact_solr_credentials(repr(e)))
+            raise SearchError(solr_error_message(e))
 
         if solr_response.hits == 0:
             raise SearchError('Dataset not found in the search index: %s' %
@@ -473,8 +476,11 @@ class PackageSearchQuery(SearchQuery):
                         "Can't determine Sort Order" in e.args[0] or \
                         'Unknown sort order' in e.args[0]:
                     raise SearchQueryError('Invalid "sort" parameter')
-            raise SearchError('SOLR returned an error running query: %r Error: %r' %
-                              (query, e))
+            # details (internal query, Solr URL) go to the log only (F-10)
+            log.error('SOLR returned an error running query: %s Error: %s',
+                      redact_solr_credentials(repr(query)),
+                      redact_solr_credentials(repr(e)))
+            raise SearchError(solr_error_message(e))
         self.count = solr_response.hits
         self.results = cast("list[Any]", solr_response.docs)
 

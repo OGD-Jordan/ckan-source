@@ -73,6 +73,35 @@ def is_available() -> bool:
     return True
 
 
+_URL_CREDENTIALS_RE = re.compile(
+    r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@'\"]+:[^/\s@'\"]*@")
+
+
+def redact_solr_credentials(text: Any) -> str:
+    '''Mask credentials in text that may contain the Solr URL (F-10,
+    CVE-2024-41674): any ``scheme://user:password@`` part, plus the configured
+    solr_password itself (raw and URL-encoded).'''
+    text = str(text)
+    text = _URL_CREDENTIALS_RE.sub(r'\1***:***@', text)
+    try:
+        _url, _user, password = SolrSettings.get()
+    except Exception:
+        password = config.get('solr_password')
+    if password:
+        for secret in {password, quote_plus(password)}:
+            if secret:
+                text = text.replace(secret, '***')
+    return text
+
+
+def solr_error_message(error: Exception) -> str:
+    '''A message about a Solr error that is safe to show to API users: it
+    never includes the Solr URL, credentials or the internal query.'''
+    if 'HTTP 400' in str(error):
+        return 'Invalid search query'
+    return 'The search engine could not process the request'
+
+
 def make_connection(decode_dates: bool = True) -> Solr:
     solr_url, solr_user, solr_password = SolrSettings.get()
 

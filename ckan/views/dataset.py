@@ -27,6 +27,7 @@ from ckan.common import _, config, g, request
 from ckan.views.home import CACHE_PARAMETERS
 from ckan.lib.plugins import lookup_package_plugin
 from ckan.lib.search import SearchError, SearchQueryError, SearchIndexError
+from ckan.lib.search.common import redact_solr_credentials
 from ckan.types import Context, Response
 
 
@@ -632,9 +633,9 @@ class CreateView(MethodView):
             return base.abort(404, _(u'Dataset not found'))
         except SearchIndexError as e:
             try:
-                exc_str = str(repr(e.args))
+                exc_str = redact_solr_credentials(repr(e.args))
             except Exception:  # We don't like bare excepts
-                exc_str = str(str(e))
+                exc_str = redact_solr_credentials(str(e))
             return base.abort(
                 500,
                 _(u'Unable to add package to search index.') + exc_str
@@ -771,9 +772,9 @@ class EditView(MethodView):
             return base.abort(404, _(u'Dataset not found'))
         except SearchIndexError as e:
             try:
-                exc_str = str(repr(e.args))
+                exc_str = redact_solr_credentials(repr(e.args))
             except Exception:  # We don't like bare excepts
-                exc_str = str(str(e))
+                exc_str = redact_solr_credentials(str(e))
             return base.abort(
                 500,
                 _(u'Unable to update search index.') + exc_str

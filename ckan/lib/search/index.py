@@ -15,7 +15,8 @@ import pysolr
 from ckan.common import config
 
 
-from .common import SearchIndexError, make_connection
+from .common import (SearchIndexError, make_connection,
+                     redact_solr_credentials)
 import ckan.model as model
 from ckan.plugins import (PluginImplementations,
                           IPackageController)
@@ -53,11 +54,13 @@ def clear_index() -> None:
         conn.delete(q=query)
         conn.commit()
     except socket.error as e:
-        err = 'Could not connect to SOLR %r: %r' % (conn.url, e)
+        err = redact_solr_credentials(
+            'Could not connect to SOLR %r: %r' % (conn.url, e))
         log.error(err)
         raise SearchIndexError(err)
     except pysolr.SolrError as e:
-        err = 'SOLR %r exception: %r' % (conn.url, e)
+        err = redact_solr_credentials(
+            'SOLR %r exception: %r' % (conn.url, e))
         log.error(err)
         raise SearchIndexError(err)
 
@@ -301,14 +304,15 @@ class PackageSearchIndex(SearchIndex):
                 commit = False
             conn.add(docs=[pkg_dict], commit=commit)
         except pysolr.SolrError as e:
-            msg = 'Solr returned an error: {0}'.format(
+            msg = redact_solr_credentials('Solr returned an error: {0}'.format(
                 e.args[0][:1000] # limit huge responses
-            )
+            ))
             raise SearchIndexError(msg)
         except socket.error as e:
             assert conn
-            err = 'Could not connect to Solr using {0}: {1}'.format(
-                conn.url, str(e))
+            err = redact_solr_credentials(
+                'Could not connect to Solr using {0}: {1}'.format(
+                    conn.url, str(e)))
             log.error(err)
             raise SearchIndexError(err)
 
@@ -320,8 +324,8 @@ class PackageSearchIndex(SearchIndex):
             conn = make_connection()
             conn.commit(waitSearcher=False)
         except Exception as e:
-            log.exception(e)
-            raise SearchIndexError(e)
+            log.error(redact_solr_credentials(repr(e)))
+            raise SearchIndexError(redact_solr_credentials(e))
 
     def delete_package(self, pkg_dict: dict[str, Any]) -> None:
         conn = make_connection()
@@ -331,5 +335,5 @@ class PackageSearchIndex(SearchIndex):
             commit = config.get('ckan.search.solr_commit')
             conn.delete(q=query, commit=commit)
         except Exception as e:
-            log.exception(e)
-            raise SearchIndexError(e)
+            log.error(redact_solr_credentials(repr(e)))
+            raise SearchIndexError(redact_solr_credentials(e))

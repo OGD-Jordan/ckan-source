@@ -23,6 +23,7 @@ from ckan.lib.i18n import get_locales_from_config
 from ckan.lib.navl.dictization_functions import DataError
 from ckan.logic import get_action, ValidationError, NotFound, NotAuthorized
 from ckan.lib.search import SearchError, SearchIndexError, SearchQueryError
+from ckan.lib.search.common import redact_solr_credentials
 from ckan.types import Context, Response, ActionResult
 
 
@@ -317,20 +318,22 @@ def action(logic_function: str, ver: int = API_DEFAULT_VERSION) -> Response:
         return _finish(409, return_dict, content_type=u'json')
     except SearchQueryError as e:
         return_dict[u'error'] = {u'__type': u'Search Query Error',
-                                 u'message': u'Search Query is invalid: %r' %
-                                 e.args}
+                                 u'message': redact_solr_credentials(
+                                     u'Search Query is invalid: %r' % (
+                                         e.args,))}
         return_dict[u'success'] = False
         return _finish(400, return_dict, content_type=u'json')
     except SearchError as e:
         return_dict[u'error'] = {u'__type': u'Search Error',
-                                 u'message': u'Search error: %r' % e.args}
+                                 u'message': redact_solr_credentials(
+                                     u'Search error: %r' % (e.args,))}
         return_dict[u'success'] = False
         return _finish(409, return_dict, content_type=u'json')
     except SearchIndexError as e:
         return_dict[u'error'] = {
             u'__type': u'Search Index Error',
-            u'message': u'Unable to add package to search index: %s' %
-                       str(e)}
+            u'message': redact_solr_credentials(
+                u'Unable to add package to search index: %s' % str(e))}
         return_dict[u'success'] = False
         return _finish(500, return_dict, content_type=u'json')
     except Exception as e:
