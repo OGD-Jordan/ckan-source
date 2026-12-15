@@ -177,7 +177,21 @@ def _get_user(username: Optional[str]) -> Optional['model.User']:
         # g is not available (py3)
         pass
 
-    # Get user from the DB
+    # Get user from the DB, once per request for each username (permission
+    # checks about other users repeated the same query for every row)
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            cache = g.setdefault('_authz_users', {})
+            user = cache.get(username)
+            # reload if the session was removed/replaced during the request
+            if user is None or user not in model.Session:
+                user = model.User.get(username)
+                if user is not None:
+                    cache[username] = user
+            return user
+    except RuntimeError:
+        pass
     return model.User.get(username)
 
 
