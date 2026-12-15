@@ -61,7 +61,23 @@ from ckan.types import CKANApp, Config, Response
 
 log = logging.getLogger(__name__)
 
-csrf = CSRFProtect()
+class _CKANCSRFProtect(CSRFProtect):
+    """CSRFProtect that can skip the check for a single request.
+
+    Requests authenticated with an API token (Authorization header) are not
+    exposed to CSRF, so they skip the check. This decision used to be made
+    with ``csrf.exempt(view)``, which in flask-wtf adds the view to a
+    process-wide set: one anonymous request then disabled CSRF protection on
+    that view for every later request of the worker (F-11, CVE-2026-41255).
+    """
+
+    def protect(self):  # type: ignore[override]
+        if g.get("csrf_exempt_request"):
+            return
+        return super().protect()
+
+
+csrf = _CKANCSRFProtect()
 
 csrf_warn_extensions = (
         "Extensions are excluded from CSRF protection! "
@@ -323,9 +339,10 @@ def make_flask_stack(conf: Union[Config, CKANConfig]) -> CKANApp:
         This callback function is called whenever a user could not be
         authenticated via the session cookie, so we fall back to the API token.
         """
-        g.login_via_auth_header = True
-
         user = _get_user_for_apitoken()
+        # Only a request that was really authenticated with an API token
+        # counts as "logged in via the Authorization header" (F-11)
+        g.login_via_auth_header = bool(user)
 
         return user
 
@@ -409,15 +426,11 @@ def ckan_before_request() -> Optional[Response]:
     # Sets g.user and g.userobj for extensions
     response = identify_user()
 
-    # Disable CSRF protection if user was logged in via the Authorization
-    # header
-    if g.get("login_via_auth_header"):
-        # Get the actual view function, as it might not match the endpoint,
-        # eg "organization.edit" -> "group.edit", or custom dataset types
-        endpoint = request.endpoint or ""
-        view = current_app.view_functions.get(endpoint)
-        dest = f"{view.__module__}.{view.__name__}"     # type: ignore
-        csrf.exempt(dest)
+    # Skip CSRF protection for this request only if the user was really
+    # authenticated via an API token in the Authorization header. Never use
+    # csrf.exempt() here: it is process-wide and permanent (F-11).
+    g.csrf_exempt_request = bool(
+        g.get("login_via_auth_header") and current_user.is_authenticated)
 
     # Set the csrf_field_name so we can use it in our templates
     g.csrf_field_name = config.get("WTF_CSRF_FIELD_NAME")
@@ -579,13 +592,17 @@ def _exempt_plugins_blueprints_from_csrf(csrf: CSRFProtect):
 
     This feature will be deprecated in future versions.
     """
+    enforced = set(
+        config.get("ckan.csrf_protection.enforce_extension_blueprints") or [])
     for plugin in PluginImplementations(IBlueprint):
         plugin_blueprints = plugin.get_blueprint()
-        if isinstance(plugin_blueprints, list):
-            for blueprint in plugin_blueprints:
-                csrf.exempt(blueprint)
-        else:
-            csrf.exempt(plugin_blueprints)
+        if not isinstance(plugin_blueprints, list):
+            plugin_blueprints = [plugin_blueprints]
+        for blueprint in plugin_blueprints:
+            if blueprint.name in enforced:
+                # keep CSRF protection on security-sensitive views (F-11)
+                continue
+            csrf.exempt(blueprint)
 
 
 def _register_core_blueprints(app: CKANApp):

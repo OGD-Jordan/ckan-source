@@ -729,6 +729,16 @@ groups:
 
           .. warning:: This feature will be deprecated in future versions.
 
+      - key: ckan.csrf_protection.enforce_extension_blueprints
+        type: list
+        default: ''
+        example: ckanext_login user_management
+        description: |
+          Names of extension blueprints that stay CSRF-protected even when
+          ``ckan.csrf_protection.ignore_extensions`` is enabled. Use it to
+          protect security-sensitive extension views (login, profile, user
+          management) whose forms already include the CSRF token.
+
   - annotation: Flask-Login Remember me cookie settings
     options:
       - key: REMEMBER_COOKIE_NAME
