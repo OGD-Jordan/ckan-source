@@ -1712,6 +1712,33 @@ def search(context: Context, data_dict: dict[str, Any]):
         context['connection'].close()
 
 
+# Functions that execute SQL passed to them as text, or touch the server.
+# They can hide table access from the EXPLAIN-based permission check
+# (F-05 / CVE-2026-42031, CVE-2026-42032), so they are refused even if an
+# allowed_functions file lists them.
+_DENIED_SQL_FUNCTIONS = frozenset([
+    'query_to_xml', 'query_to_xmlschema', 'query_to_xml_and_xmlschema',
+    'cursor_to_xml', 'cursor_to_xmlschema',
+    'table_to_xml', 'table_to_xmlschema', 'table_to_xml_and_xmlschema',
+    'schema_to_xml', 'schema_to_xmlschema', 'schema_to_xml_and_xmlschema',
+    'database_to_xml', 'database_to_xmlschema',
+    'database_to_xml_and_xmlschema',
+    'ts_stat', 'ts_rewrite',
+    'dblink', 'dblink_exec', 'dblink_open', 'dblink_fetch',
+    'dblink_send_query', 'dblink_get_result',
+    'pg_read_file', 'pg_read_binary_file', 'pg_ls_dir', 'pg_stat_file',
+    'lo_import', 'lo_export', 'lo_get', 'lo_open',
+    'pg_sleep', 'pg_sleep_for', 'pg_sleep_until',
+    'set_config', 'current_setting',
+])
+
+
+def _is_allowed_sql_function(name: str, allowed: set[str]) -> bool:
+    if name.lower() in _DENIED_SQL_FUNCTIONS:
+        return False
+    return name.lower() in allowed or '"{}"'.format(name) in allowed
+
+
 def search_sql(context: Context, data_dict: dict[str, Any]):
     backend = DatastorePostgresqlBackend.get_active_backend()
     engine = backend._get_read_engine()  # type: ignore
@@ -1745,11 +1772,8 @@ def search_sql(context: Context, data_dict: dict[str, Any]):
         context['check_access'](table_names)
 
         for f in function_names:
-            for name_variant in [f.lower(), '"{}"'.format(f)]:
-                if name_variant in \
-                   backend.allowed_sql_functions:  # type: ignore
-                    break
-            else:
+            if not _is_allowed_sql_function(
+                    f, backend.allowed_sql_functions):  # type: ignore
                 raise toolkit.NotAuthorized(
                     'Not authorized to call function {}'.format(f)
                 )

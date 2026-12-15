@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 from typing import (
     Any, Iterable, Optional, Sequence, Union, cast, overload
@@ -126,7 +127,12 @@ def get_table_and_function_names_from_sql(context: Context, sql: str):
             table_names.extend(t)
             queries.extend(q)
 
-            function_names = list(set(function_names) | set(f))
+            # sqlparse misses calls such as "version"() or
+            # pg_catalog . version (), so also take every function call from
+            # the plan, which PostgreSQL prints in a normalised form (F-05)
+            function_names = list(
+                set(function_names) | set(f) |
+                set(get_function_names_from_plan(plan)))
 
         except ValueError:
             log.error('Could not parse query plan')
@@ -189,6 +195,105 @@ def _get_function_names_from_sql(sql: str):
     _get_function_names(parsed.tokens)
 
     return function_names
+
+
+def _iter_plan_strings(node: Any) -> Iterable[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _iter_plan_strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _iter_plan_strings(value)
+
+
+_TOKEN_RE = re.compile(r"""
+    (?P<string>[eE]?'(?:[^']|'')*')
+  | (?P<qident>"(?:[^"]|"")+")
+  | (?P<ident>[A-Za-z_\x80-\uffff][A-Za-z0-9_$\x80-\uffff]*)
+  | (?P<cast>::)
+  | (?P<dot>\.)
+  | (?P<lparen>\()
+  | (?P<space>\s+)
+  | (?P<other>.)
+""", re.VERBOSE | re.DOTALL)
+
+
+def get_function_names_from_expression(expr: str) -> list[str]:
+    '''Return the names of functions called in a deparsed expression, as
+    printed by EXPLAIN VERBOSE.
+
+    PostgreSQL deparses a function call as its (optionally schema qualified)
+    name followed by "(": lowercase names are unquoted, others are quoted.
+    Grammar constructs (COALESCE, ANY, ROW, EXTRACT...) are printed in
+    upper case and are not functions. String literals are skipped and type
+    modifiers after "::" (e.g. ::numeric(10,2)) are ignored.
+    '''
+    tokens = [(m.lastgroup, m.group()) for m in _TOKEN_RE.finditer(expr)]
+    names: list[str] = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        kind, value = tokens[i]
+        if kind == 'cast':
+            # skip the type name and an optional (typmod)
+            i += 1
+            while i < n and tokens[i][0] in ('space', 'ident', 'qident',
+                                             'dot'):
+                i += 1
+            if i < n and tokens[i][0] == 'lparen':
+                depth = 0
+                while i < n:
+                    if tokens[i][0] == 'lparen':
+                        depth += 1
+                    elif tokens[i][1] == ')':
+                        depth -= 1
+                        if depth == 0:
+                            i += 1
+                            break
+                    i += 1
+            continue
+        if kind in ('ident', 'qident'):
+            parts = [(kind, value)]
+            j = i + 1
+            while True:
+                k = j
+                while k < n and tokens[k][0] == 'space':
+                    k += 1
+                if k < n and tokens[k][0] == 'dot':
+                    k += 1
+                    while k < n and tokens[k][0] == 'space':
+                        k += 1
+                    if k < n and tokens[k][0] in ('ident', 'qident'):
+                        parts.append(tokens[k])
+                        j = k + 1
+                        continue
+                break
+            k = j
+            while k < n and tokens[k][0] == 'space':
+                k += 1
+            if k < n and tokens[k][0] == 'lparen':
+                last_kind, last = parts[-1]
+                if last_kind == 'qident':
+                    names.append(last[1:-1].replace('""', '"'))
+                elif len(parts) > 1 or last == last.lower():
+                    names.append(last.lower())
+                # else: unqualified upper-case keyword construct
+            i = j
+            continue
+        i += 1
+    return names
+
+
+def get_function_names_from_plan(plan: dict[str, Any]) -> list[str]:
+    '''All function names found in any expression of an EXPLAIN VERBOSE
+    (FORMAT JSON) plan.'''
+    names: set[str] = set()
+    for text in _iter_plan_strings(plan):
+        if '(' in text:
+            names.update(get_function_names_from_expression(text))
+    return sorted(names)
 
 
 def _get_subquery_from_crosstab_call(ct: str):
