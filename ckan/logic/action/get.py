@@ -200,8 +200,68 @@ def member_list(context: Context, data_dict: DataDict) -> ActionResult.MemberLis
         except KeyError:
             return capacity
 
+    members = q.all()
+    if not context.get('ignore_auth'):
+        members = _filter_visible_members(context, group, members)
+
     return [(m.table_id, m.table_name, translated_capacity(m.capacity))
-            for m in q.all()]
+            for m in members]
+
+
+def _filter_visible_members(context: Context, group: 'model.Group',
+                            members: list['model.Member']
+                            ) -> list['model.Member']:
+    '''Drop member rows the caller is not allowed to see (F-07).
+
+    * user rows (who belongs to the group, and their account ids) are only
+      shown to sysadmins and members of the group;
+    * package rows are only shown if the dataset is public and active, or
+      the caller can read it (group member, sysadmin or collaborator).
+    '''
+    model = context['model']
+    user = context.get('user')
+    if authz.is_sysadmin(user):
+        return members
+
+    user_obj = model.User.get(user) if user else None
+    is_group_member = bool(user_obj) and authz.has_user_permission_for_group_or_org(
+        group.id, user_obj.name, 'read')
+    if is_group_member:
+        return members
+
+    package_ids = [m.table_id for m in members if m.table_name == 'package']
+    public_ids: set[str] = set()
+    if package_ids:
+        public_ids = {
+            pkg_id for (pkg_id,) in model.Session.query(model.Package.id)
+            .filter(model.Package.id.in_(package_ids))
+            .filter(model.Package.private == False)  # noqa: E712
+            .filter(model.Package.state == model.State.ACTIVE)
+        }
+
+    def can_read_package(pkg_id: str) -> bool:
+        if pkg_id in public_ids:
+            return True
+        if not user_obj:
+            return False
+        try:
+            return authz.is_authorized_boolean(
+                'package_show',
+                cast(Context, {'model': model, 'session': model.Session,
+                               'user': user_obj.name,
+                               'auth_user_obj': user_obj}),
+                {'id': pkg_id})
+        except NotFound:
+            return False
+
+    visible = []
+    for m in members:
+        if m.table_name == 'user':
+            continue
+        if m.table_name == 'package' and not can_read_package(m.table_id):
+            continue
+        visible.append(m)
+    return visible
 
 
 def package_collaborator_list(context: Context,

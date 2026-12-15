@@ -449,7 +449,8 @@ def group_package_show(context: Context, data_dict: DataDict) -> AuthResult:
 
 def member_list(context: Context, data_dict: DataDict) -> AuthResult:
     '''Check if the members of a given group are visible.
-    Visible to all by default.'''
+    Visible to all by default; the action only returns the members (private
+    datasets, user accounts) the caller is allowed to see.'''
     return {'success': True}
 
 def resource_search(context: Context, data_dict: DataDict) -> AuthResult:
