@@ -35,7 +35,11 @@ class TrackingMiddleware(object):
 
     def __init__(self, app: CKANApp, config: CKANConfig):
         self.app = app
-        self.engine = sa.create_engine(config.get('sqlalchemy.url'))
+        # Reuse CKAN's engine (and its pool limits) instead of a second pool
+        # per worker. Falls back to a new engine if the model isn't bound.
+        import ckan.model as model
+        self.engine = model.meta.engine or sa.create_engine(
+            config.get('sqlalchemy.url'))
 
     def __call__(self, environ: Any, start_response: Any) -> Any:
         path = environ['PATH_INFO']
