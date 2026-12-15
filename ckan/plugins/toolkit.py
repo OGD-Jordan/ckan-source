@@ -286,7 +286,8 @@ def get_endpoint() -> Union[tuple[str, str], tuple[None, None]]:
     if not request:
         return None, None
 
-    blueprint, *rest = cast(str, request.endpoint).split(".", 1)
+    # request.endpoint is None when no route matched (404s); don't crash
+    blueprint, *rest = cast(str, request.endpoint or "").split(".", 1)
     # service routes, like `static`
     view = rest[0] if rest else "index"
     return blueprint, view

@@ -12,7 +12,7 @@ import logging
 from logging.handlers import SMTPHandler
 from typing import Any, Iterable, Optional, Union, cast
 
-from flask import Blueprint, send_from_directory, current_app
+from flask import Blueprint, send_from_directory, current_app, has_request_context
 from flask.ctx import _AppCtxGlobals
 from flask.sessions import SessionInterface
 from flask_multistatic import MultiStaticFlask
@@ -667,10 +667,18 @@ def _setup_error_mail_handler(app: CKANApp):
 
     class ContextualFilter(logging.Filter):
         def filter(self, log_record: Any) -> bool:
-            log_record.url = request.path
-            log_record.method = request.method
-            log_record.ip = request.environ.get("REMOTE_ADDR")
-            log_record.headers = request.headers
+            # Errors can be logged outside a request (CLI, jobs, startup):
+            # always set every field the formatter below uses.
+            log_record.url = log_record.method = log_record.ip = '-'
+            log_record.headers = '-'
+            if has_request_context():
+                try:
+                    log_record.url = request.path
+                    log_record.method = request.method
+                    log_record.ip = request.environ.get("REMOTE_ADDR") or '-'
+                    log_record.headers = request.headers
+                except Exception:
+                    pass
             return True
 
     smtp_server = config.get('smtp.server')
