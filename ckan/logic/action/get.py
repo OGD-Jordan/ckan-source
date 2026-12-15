@@ -2985,6 +2985,9 @@ def followee_list(
     followee_dicts: ActionResult.FolloweeList = []
     context['skip_validation'] = True
     context['ignore_auth'] = True
+    # ignore_auth above only skips the per-type access checks; datasets must
+    # still be filtered by what the caller can read (F-09)
+    context['filter_followees_by_access'] = True  # type: ignore
     for followee_list_function, followee_type in (
             (user_followee_list, 'user'),
             (dataset_followee_list, 'dataset'),
@@ -3073,6 +3076,26 @@ def dataset_followee_list(
     datasets = [model.Package.get(followee.object_id)
                 for followee in followees]
     datasets = [dataset for dataset in datasets if dataset is not None]
+
+    # Only return datasets the caller may read: a follow relationship on a
+    # private dataset must not reveal its metadata (F-09). Follow rows created
+    # before this check existed are filtered here as well.
+    if not context.get('ignore_auth') or \
+            context.get('filter_followees_by_access'):
+        viewer = model.User.get(context.get('user') or '')
+        auth_context = cast(Context, {
+            'model': model, 'session': model.Session,
+            'user': viewer.name if viewer else '',
+            'auth_user_obj': viewer})
+
+        def can_read(dataset: 'model.Package') -> bool:
+            try:
+                return authz.is_authorized_boolean(
+                    'package_show', cast(Context, dict(auth_context)),
+                    {'id': dataset.id})
+            except NotFound:
+                return False
+        datasets = [dataset for dataset in datasets if can_read(dataset)]
 
     # Dictize the list of Package objects.
     return [model_dictize.package_dictize(dataset, context)

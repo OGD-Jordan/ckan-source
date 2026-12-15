@@ -1340,6 +1340,15 @@ def follow_dataset(context: Context,
         model.Session.rollback()
         raise ValidationError(errors)
 
+    # Only datasets the user can read may be followed; otherwise following a
+    # private dataset exposes it through dataset_followee_list (F-09).
+    if not context.get('ignore_auth') and not authz.is_authorized_boolean(
+            'package_show',
+            cast(Context, {'model': model, 'session': model.Session,
+                           'user': userobj.name, 'auth_user_obj': userobj}),
+            {'id': validated_data_dict['id']}):
+        raise NotAuthorized(_('You are not authorized to follow this dataset'))
+
     # Don't let a user follow a dataset she is already following.
     if model.UserFollowingDataset.is_following(userobj.id,
                                                validated_data_dict['id']):
