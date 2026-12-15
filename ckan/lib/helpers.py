@@ -2573,12 +2573,14 @@ def check_config_permission(permission: str) -> Union[list[str], bool]:
 
 @core_helper
 def get_organization(org: Optional[str] = None,
-                     include_datasets: bool = False) -> dict[str, Any]:
+                     include_datasets: bool = False,
+                     include_users: bool = True) -> dict[str, Any]:
     if org is None:
         return {}
     try:
         return logic.get_action('organization_show')(
-            {}, {'id': org, 'include_datasets': include_datasets})
+            {}, {'id': org, 'include_datasets': include_datasets,
+                 'include_users': include_users})
     except (logic.NotFound, logic.ValidationError, logic.NotAuthorized):
         return {}
 

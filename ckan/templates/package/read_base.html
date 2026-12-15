@@ -32,7 +32,8 @@
 
   {% block package_organization %}
     {% if pkg.organization %}
-      {% set org = h.get_organization(pkg.organization.id) %}
+      {# the sidebar snippet does not list members: skip loading them #}
+      {% set org = h.get_organization(pkg.organization.id, include_users=False) %}
       {% snippet "snippets/organization.html", organization=org, has_context_title=true %}
     {% endif %}
   {% endblock %}
